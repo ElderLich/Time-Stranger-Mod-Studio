@@ -12,10 +12,10 @@ from pathlib import Path
 
 from PyQt6.QtCore import QLockFile
 
-from roster_profile import is_redirected, iter_mod_folders
+from roster_profile import is_redirected, iter_mod_folders, read_roster_profile
 
 
-CUSTOM_MIN, CUSTOM_MAX = 500, 999
+CUSTOM_MIN = 500
 _STATUS_FOLDER = re.compile(r"digimon_status(?:_dlc\d+)?\.mbe", re.I)
 _STATUS_CSV = re.compile(r"(?:\d+_)?digimon_status_data(?:\.ap)?\.csv", re.I)
 _NAMES_CSV = re.compile(r"(?:\d+_)?Sheet1(?:\.ap)?\.csv", re.I)
@@ -273,8 +273,9 @@ def _replace_cell(raw, index, slot):
 
 
 def change_slot(mods_root, loader, entry, new_slot):
-    if type(new_slot) is not int or not CUSTOM_MIN <= new_slot <= CUSTOM_MAX:
-        raise ValueError(f"Choose a custom Field Guide slot from {CUSTOM_MIN} to {CUSTOM_MAX}.")
+    maximum = read_roster_profile(mods_root).guide_max
+    if type(new_slot) is not int or not CUSTOM_MIN <= new_slot <= maximum:
+        raise ValueError(f"Choose a custom Field Guide slot from {CUSTOM_MIN} to {maximum}.")
     if not entry.editable or entry.record < 1:
         raise ValueError("Select an editable installed mod status row.")
     if new_slot == entry.slot:

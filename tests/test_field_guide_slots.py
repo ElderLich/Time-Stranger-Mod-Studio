@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialogButtonBox
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from field_guide_slots import change_slot, scan_inventory
 from field_guide_slots_dialog import FieldGuideSlotsDialog
+from roster_profile import RosterProfile
 
 
 class FixtureLoader:
@@ -191,6 +192,40 @@ class SlotTests(unittest.TestCase):
             change_slot(self.root, self.loader, one, 720)
         with self.assertRaisesRegex(ValueError, "already used"):
             change_slot(self.root, self.loader, two, 720)
+
+    def test_extended_guide_slot_boundaries_and_profile_change(self):
+        extended = RosterProfile(roster_path=self.root / "Roster", guide_max=9999)
+        with patch("field_guide_slots.read_roster_profile", return_value=extended):
+            change_slot(self.root, self.loader, self.selected(55), 1000)
+            with self.assertRaisesRegex(ValueError, "already used"):
+                change_slot(self.root, self.loader, self.selected(56), 1000)
+            change_slot(self.root, self.loader, self.selected(56), 9999)
+            self.assertEqual(self.selected(56).slot, 9999)
+            with self.assertRaisesRegex(ValueError, "500 to 9999"):
+                change_slot(self.root, self.loader, self.selected(56), 10000)
+        with self.assertRaisesRegex(ValueError, "500 to 999"):
+            change_slot(self.root, self.loader, self.selected(56), 1001)
+
+    def test_installed_dialog_reports_free_numbers_and_edits_last_extended_slot(self):
+        app = QApplication.instance() or QApplication([])
+        extended = RosterProfile(roster_path=self.root / "Roster", guide_max=9999)
+        with patch("field_guide_slots_dialog.read_roster_profile", return_value=extended), \
+                patch("field_guide_slots.read_roster_profile", return_value=extended):
+            dialog = FieldGuideSlotsDialog(self.root, self.loader)
+            self.addCleanup(dialog.close)
+            self.assertIn("9,498 free guide numbers", dialog.summary.text())
+            row = next(r for r in range(dialog.table.rowCount()) if dialog.table.item(r, 4).text() == "56")
+            dialog.table.selectRow(row)
+
+            def choose():
+                sheet = app.activeModalWidget()
+                choices = sheet.findChild(QComboBox)
+                choices.setCurrentIndex(choices.count() - 1)
+                sheet.accept()
+
+            QTimer.singleShot(0, choose)
+            dialog.edit.click()
+            self.assertEqual(self.selected(56).slot, 9999)
 
     def test_dialog_filters_sorts_and_edits_installed_copy(self):
         app = QApplication.instance() or QApplication([])

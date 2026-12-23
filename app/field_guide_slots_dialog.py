@@ -9,7 +9,8 @@ from PyQt6.QtWidgets import (
     QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from field_guide_slots import CUSTOM_MAX, CUSTOM_MIN, change_slot, scan_inventory
+from field_guide_slots import CUSTOM_MIN, change_slot, scan_inventory
+from roster_profile import read_roster_profile
 
 
 class FieldGuideSlotsDialog(QDialog):
@@ -134,10 +135,14 @@ class FieldGuideSlotsDialog(QDialog):
             self.edit.setEnabled(False)
             return
         self.inventory = data
+        self.profile = read_roster_profile(self.root)
         self.table.setRowCount(len(data.entries))
         occupied = {entry.slot for entry in data.entries if data.state(entry) == "Slot conflict"}
         rows = sum(1 for e in data.entries if e.mod and e.digimon_id is not None)
-        self.summary.setText(f"{len(data.mods)} installed mods   •   {rows} mod entries   •   {len(occupied)} conflicting slots")
+        free = sum(slot not in data.slots for slot in range(CUSTOM_MIN, self.profile.guide_max + 1))
+        self.summary.setText(f"{len(data.mods)} installed mods   •   {rows} mod entries   •   {len(occupied)} conflicting slots"
+                             f"   •   {free:,} free guide numbers ({CUSTOM_MIN}–{self.profile.guide_max})")
+        self.summary.setToolTip("\n".join(self.profile.warnings))
         self.issues.setEnabled(bool(data.warnings))
         for index, entry in enumerate(data.entries):
             state = data.state(entry)
@@ -227,13 +232,15 @@ class FieldGuideSlotsDialog(QDialog):
             form.addRow(label, text)
         choices = QComboBox()
         choices.addItem("Choose a free custom slot…", None)
-        for slot in range(CUSTOM_MIN, CUSTOM_MAX + 1):
+        for slot in range(CUSTOM_MIN, self.profile.guide_max + 1):
             if not self.inventory.slots.get(slot):
                 choices.addItem(str(slot), slot)
         form.addRow("New slot", choices)
         note = QLabel("Saving updates this row in the installed mod. A copy of the original CSV is kept in the mod’s Time Stranger Mod Studio Backups folder.")
         if self.inventory.warnings:
             note.setText(note.text() + " Some sources could not be read. Available slots reflect the scanned rows.")
+        if self.profile.warnings:
+            note.setText(note.text() + "\n" + "\n".join(self.profile.warnings))
         note.setWordWrap(True)
         form.addRow(note)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)

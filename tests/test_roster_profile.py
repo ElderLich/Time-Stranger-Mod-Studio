@@ -96,6 +96,27 @@ class RosterProfileTests(unittest.TestCase):
         self.panels()
         self.assertEqual(read_roster_profile(self.mods).guide_max, 999)
 
+    def test_expanded_picker_skips_occupied_numbers_and_rechecks_profile(self):
+        self.panels()
+        app = QApplication.instance() or QApplication([])
+        observed = []
+
+        def choose():
+            dialog = app.activeModalWidget()
+            guide = dialog.findChild(QListWidget)
+            observed.append((guide.count(), guide.currentItem().text()))
+            dialog.findChild(QPushButton, "firstFreeButton").click()
+
+        occupied = {i: ["used"] for i in range(500, 1001)}
+        with patch.object(gui, "get_default_mod_loader_path", return_value=self.mods), \
+                patch.object(gui, "collect_field_guide_usage", return_value=occupied):
+            self.assertEqual(gui.first_free_field_guide_id(None), 1001)
+            QTimer.singleShot(0, choose)
+            self.assertEqual(gui.choose_field_guide_id(None, None, current_value=9999), 1001)
+            self.assertEqual(observed, [(9500, "9999  free")])
+            self.enable()
+            self.assertEqual(gui.first_free_field_guide_id(None), -1)
+
 
 if __name__ == "__main__":
     unittest.main()

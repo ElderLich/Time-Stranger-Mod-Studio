@@ -25,8 +25,8 @@ from PyQt6.QtGui import QFont, QPixmap, QIcon, QPalette, QColor, QPainter, QLine
 from Data_Loader import MBELoader, DigimonData, DLCExporter, PIXIE_COLUMN, TRAIT_COLUMNS, read_trait_flags
 from CSV_Exporter import CSVExporter, repack_mbe_files, repack_dlc_mbe_files
 from profile_text import format_profile_text_for_game, profile_line_stats
-from field_guide_slots import scan_inventory
-from roster_profile import EXPANDED_GUIDE_MAX
+from field_guide_slots import CUSTOM_MIN as FIELD_GUIDE_CUSTOM_MIN, scan_inventory
+from roster_profile import APP_ID as RELOADED_SUPPORTED_APP_ID, EXPANDED_GUIDE_MAX, read_roster_profile
 from studio_paths import studio_root, table_root
 from skill_records import MAX_SKILL_ID, SkillCatalog, commit_skill_records, skill_record_transaction, save_skill_name_override
 from skill_author_dialog import create_skill_dialog
@@ -55,8 +55,6 @@ PATH_SETTINGS_EXTRACTED_KEY = "extracted_game_path"
 FIELD_GUIDE_ID_COLUMN = 131
 FIELD_GUIDE_CHR_ID_COLUMN = 3
 FIELD_GUIDE_DIGIMON_ID_COLUMN = 0
-FIELD_GUIDE_CUSTOM_MIN = 500
-FIELD_GUIDE_CUSTOM_MAX = 999
 DIGIMON_ID_SLOT_MIN = 1
 DIGIMON_ID_SLOT_SUGGESTED_MIN = 1000
 CHR_ID_SLOT_MIN = 1
@@ -79,7 +77,6 @@ CHR_ID_SLOT_PREFIX_RE = re.compile(r"^chr(?P<number>\d+)", re.IGNORECASE)
 # usually mirror column 0, while recolors/model variants may point at a source
 # Digimon. It is not the Field Guide number from column 131.
 STATUS_REFERENCE_ID_COLUMN = 132
-RELOADED_SUPPORTED_APP_ID = "digimon story time stranger.exe"
 DEBUG_LOGGING = os.environ.get("TIME_STRANGER_MOD_STUDIO_DEBUG", os.environ.get("DIGITS_HELPER_DEBUG", "")).lower() in {"1", "true", "yes", "on"}
 DSTS_LOADER_DIR_NAMES = {"dsts-loader", "dts-loader"}
 TEXT_LANGUAGE_FOLDERS = (
@@ -479,6 +476,10 @@ def reloaded_mod_payloads(active_root: Optional[Path] = None) -> List[Tuple[Path
 def get_default_mod_loader_path() -> Path:
     """Return the configured Reloaded II Mods folder."""
     return get_configured_path(PATH_SETTINGS_MODS_KEY, DEFAULT_MOD_LOADER_PATH)
+
+
+def custom_field_guide_max() -> int:
+    return read_roster_profile(get_default_mod_loader_path()).guide_max
 
 
 def get_mvgl_fileloader_cache_path() -> Path:
@@ -1394,9 +1395,13 @@ def first_free_field_guide_id(
     exclude_chr_id: str = "",
     exclude_chr_ids: Optional[Iterable[str]] = None,
     exclude_digimon_ids: Optional[Iterable[int]] = None,
+    *,
+    maximum: Optional[int] = None,
 ) -> int:
-    occupied = set(collect_field_guide_usage(loader, exclude_chr_id, exclude_chr_ids, exclude_digimon_ids))
-    for field_guide_id in range(FIELD_GUIDE_CUSTOM_MIN, FIELD_GUIDE_CUSTOM_MAX + 1):
+    if maximum is None:
+        maximum = custom_field_guide_max()
+    occupied = collect_field_guide_usage(loader, exclude_chr_id, exclude_chr_ids, exclude_digimon_ids)
+    for field_guide_id in range(FIELD_GUIDE_CUSTOM_MIN, maximum + 1):
         if field_guide_id not in occupied:
             return field_guide_id
     return -1
@@ -1411,7 +1416,7 @@ def choose_field_guide_id(
     exclude_digimon_ids: Optional[Iterable[int]] = None,
 ) -> Optional[int]:
     usage = collect_field_guide_usage(loader, exclude_chr_id, exclude_chr_ids, exclude_digimon_ids)
-    first_free = first_free_field_guide_id(loader, exclude_chr_id, exclude_chr_ids, exclude_digimon_ids)
+    maximum = custom_field_guide_max()
 
     dialog = QDialog(parent)
     dialog.setWindowTitle("Select Field Guide ID")
@@ -1421,7 +1426,7 @@ def choose_field_guide_id(
     layout = QVBoxLayout(dialog)
 
     info = QLabel(
-        f"Custom Digimon field guide IDs use {FIELD_GUIDE_CUSTOM_MIN}-{FIELD_GUIDE_CUSTOM_MAX}. "
+        f"Custom Digimon field guide IDs use {FIELD_GUIDE_CUSTOM_MIN}-{maximum}. "
         "Dim rows are already occupied in Base, DLC, or imported mod-loader data."
     )
     info.setWordWrap(True)
@@ -1433,7 +1438,7 @@ def choose_field_guide_id(
 
     selected_item = None
     first_free_item = None
-    for field_guide_id in range(FIELD_GUIDE_CUSTOM_MIN, FIELD_GUIDE_CUSTOM_MAX + 1):
+    for field_guide_id in range(FIELD_GUIDE_CUSTOM_MIN, maximum + 1):
         occupied_by = usage.get(field_guide_id, [])
         if occupied_by:
             label = f"{field_guide_id}  occupied by {occupied_by[0]}"
@@ -1480,14 +1485,11 @@ def choose_field_guide_id(
         ok_button.setEnabled(item is not None and bool(item.flags() & Qt.ItemFlag.ItemIsEnabled))
 
     def use_first_free():
-        if first_free == -1:
-            QMessageBox.warning(dialog, "No Free IDs", "Every custom field guide ID from 500-999 is occupied.")
+        if first_free_item is None:
+            QMessageBox.warning(dialog, "No Free IDs",
+                                f"Every custom field guide ID from {FIELD_GUIDE_CUSTOM_MIN} to {maximum} is occupied.")
             return
-        for index in range(guide_list.count()):
-            item = guide_list.item(index)
-            if item.data(Qt.ItemDataRole.UserRole) == first_free:
-                guide_list.setCurrentItem(item)
-                break
+        guide_list.setCurrentItem(first_free_item)
         dialog.accept()
 
     def accept_selected_item(item: QListWidgetItem):
@@ -3689,11 +3691,12 @@ class BasicInfoPage(QWizardPage):
         field_guide_layout.setSpacing(8)
 
         self.field_guide_id_spin = QSpinBox()
-        self.field_guide_id_spin.setRange(FIELD_GUIDE_CUSTOM_MIN, FIELD_GUIDE_CUSTOM_MAX)
+        maximum = custom_field_guide_max()
+        self.field_guide_id_spin.setRange(FIELD_GUIDE_CUSTOM_MIN, maximum)
         self.field_guide_id_spin.setToolTip(
-            f"Custom field guide slot. Use {FIELD_GUIDE_CUSTOM_MIN}-{FIELD_GUIDE_CUSTOM_MAX} for new Digimon."
+            f"Custom field guide slot. Use {FIELD_GUIDE_CUSTOM_MIN}-{maximum} for new Digimon."
         )
-        next_field_guide_id = first_free_field_guide_id(wizard.loader)
+        next_field_guide_id = first_free_field_guide_id(wizard.loader, maximum=maximum)
         self.field_guide_id_spin.setValue(
             next_field_guide_id if next_field_guide_id != -1 else FIELD_GUIDE_CUSTOM_MIN
         )
@@ -3819,6 +3822,11 @@ class BasicInfoPage(QWizardPage):
             return False
 
         field_guide_id = self.field_guide_id_spin.value()
+        maximum = custom_field_guide_max()
+        if field_guide_id > maximum:
+            QMessageBox.warning(self, "Field Guide ID Out of Range",
+                                f"The active Reloaded profile supports guide numbers up to {maximum}.")
+            return False
         usage = collect_field_guide_usage(self.wizard.loader, self.chr_id_edit.text().strip())
         if field_guide_id in usage:
             QMessageBox.warning(
@@ -5058,7 +5066,8 @@ class DigimonEditor(QMainWindow, StudioEvolutionPaths):
         if 0 <= field_guide_id < FIELD_GUIDE_CUSTOM_MIN:
             return True
 
-        if FIELD_GUIDE_CUSTOM_MIN <= field_guide_id <= FIELD_GUIDE_CUSTOM_MAX:
+        maximum = custom_field_guide_max()
+        if FIELD_GUIDE_CUSTOM_MIN <= field_guide_id <= maximum:
             identity_values = self._current_identity_values()
             exclude_chr_id = "" if identity_values.get("pending_new_mod_entry") else self.chr_id_edit.text().strip()
             usage = collect_field_guide_usage(
@@ -5082,7 +5091,7 @@ class DigimonEditor(QMainWindow, StudioEvolutionPaths):
             self,
             "Field Guide ID Outside Custom Range",
             f"Field Guide ID {field_guide_id} is outside the custom range "
-            f"{FIELD_GUIDE_CUSTOM_MIN}-{FIELD_GUIDE_CUSTOM_MAX}.\n\n"
+            f"{FIELD_GUIDE_CUSTOM_MIN}-{maximum}.\n\n"
             "Keep this value anyway?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
@@ -6339,7 +6348,7 @@ class DigimonEditor(QMainWindow, StudioEvolutionPaths):
         self.field_guide_id_spin.setValue(-1)
         self.field_guide_id_spin.setToolTip(
             f"Column {FIELD_GUIDE_ID_COLUMN} in 000_digimon_status_data.ap.csv. "
-            f"Use {FIELD_GUIDE_CUSTOM_MIN}-{FIELD_GUIDE_CUSTOM_MAX} for custom Digimon."
+            f"Use {FIELD_GUIDE_CUSTOM_MIN}-{custom_field_guide_max()} for custom Digimon."
         )
         field_guide_layout.addWidget(self.field_guide_id_spin)
 

@@ -7,6 +7,16 @@ Select **Slot conflicts** to find shared numbers, select a mod row, and use
 **Change slot…** to pick a free custom slot. The editor backs up the selected
 status CSV before changing the assignment.
 
+The number picker checks the active Reloaded II profile. It offers custom
+numbers 500–999 by default and 500–9999 with Roster Fix Full or Companion
+with its separate number fix. Both pickers reserve numbers claimed by
+installed mods, including disabled ones. A removed mod’s number becomes
+available when you rescan. Existing assignments stay in place.
+
+A guide number is a display position. Several species can share one number,
+and some saved species have no guide number. The free count in **Installed
+Mod Slots** therefore differs from the free save records in **Unlock Field Guide**.
+
 ## Register species in a PC save
 
 To make species visible without evolving them, close the game and choose
