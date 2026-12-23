@@ -33,6 +33,16 @@ mods and the native limit of 1,000 records. **Apply** creates a dated, verified
 backup beside the selected slot. To restore, close the game and copy the
 backup over the original filename.
 
+## Reclaim entries after removing a mod
+
+Run **Unlock Field Guide…** again. The preview lists the number of obsolete
+species and scans. **Details** shows their IDs. Apply removes blank entries,
+registration-only entries without other progress and orphaned zero-percent
+scans. It keeps entries with progress, hidden species and installed but
+disabled mods. Cleanup is skipped if the profile or status inventory could
+not be read reliably. A save that fits the native tables again can become
+self-contained.
+
 ## Expanded saves
 
 With Time Stranger Roster Fix enabled, the preview shows capacity for up to

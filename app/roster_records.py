@@ -23,6 +23,8 @@ _LAST_AUX = AUX_OFFSET + (CAPACITY - 1) * 2
 class Changes:
     updated: int
     added: int
+    removed: tuple[int, ...]
+    removed_scans: tuple[int, ...]
     used: int
     capacity: int
     extra_species: int
@@ -30,7 +32,7 @@ class Changes:
 
     @property
     def changed(self):
-        return bool(self.updated or self.added)
+        return bool(self.updated or self.added or self.removed or self.removed_scans)
 
 
 def _read_species(plain):
@@ -123,12 +125,25 @@ def _write_species(plain, native, positions, token):
 
 
 def register(plain, ids, directory=None, installed_ids=None):
-    """Stage an unlock while preserving existing progress."""
+    """Stage an unlock. Only a complete inventory may authorize removing empty rows."""
     if not ids or any(type(i) is not int or not 0 < i <= 0x7FFFFFFF
                       or i == roster_store.MARKER_ID for i in ids):
         raise ValueError("A catalogue of positive Digimon status IDs is required.")
     known = frozenset(ids).union(installed_ids or ())
     species, scans, positions, counts = read_roster(plain, directory, known)
+    removed, removed_scans = (), ()
+    if installed_ids is not None:
+        # A previous unlock may be the only bit present for an uninstalled
+        # species. Never discard acquired progress, even for an unknown ID.
+        removed = tuple(i for i, row in species.items() if i not in known
+                        and row in ((0, 0, 0, 0), (REGISTERED, 0, 0, 0)) and not scans.get(i))
+        for i in removed:
+            del species[i]
+        removed_scans = tuple(i for i, value in scans.items() if not value
+                              and i not in known and i not in species)
+        for i in removed_scans:
+            del scans[i]
+
     capacity = roster_store.LIMIT if directory is not None else CAPACITY
     missing = sorted(set(ids).difference(species))
     if len(species) + len(missing) > capacity:
@@ -143,30 +158,32 @@ def register(plain, ids, directory=None, installed_ids=None):
                 species[identifier] = (flags | REGISTERED, *other)
                 updated += 1
     species.update((i, (REGISTERED, 0, 0, 0)) for i in missing)
-    if not (updated or missing):
-        return bytes(plain), Changes(0, 0, len(species), capacity, *counts), None
+    if not (updated or missing or removed or removed_scans):
+        return bytes(plain), Changes(0, 0, (), (), len(species), capacity, *counts), None
 
     native_scans, wide = {}, {}
-    if directory is not None:
+    if directory is not None or removed_scans:
         for i, percent in scans.items():
             if i <= 32767 and len(native_scans) < CAPACITY:
                 native_scans[i] = percent
             else:
                 wide[i] = percent
+        if wide and directory is None:
+            raise ValueError("Enable Time Stranger Roster Fix to preserve wide scan IDs during cleanup.")
     extended = len(species) > CAPACITY or bool(wide)
     limit = CAPACITY - int(extended)
     items = list(species.items())
     native, overflow = dict(items[:limit]), dict(items[limit:])
     snapshot = roster_store.encode(overflow, wide) if extended else None
     result = bytearray(plain)
-    if extended or any(counts):
+    if extended or any(counts) or removed_scans:
         result[SCAN_OFFSET:GUIDE_OFFSET] = bytes(CAPACITY * 4)
         for index, row in enumerate(native_scans.items()):
             _SCAN.pack_into(result, SCAN_OFFSET + index * 4, *row)
-    _write_species(result, native, positions, snapshot[0] if snapshot else None)
+    _write_species(result, native, {} if removed else positions, snapshot[0] if snapshot else None)
     final_species, final_scans, _, sizes = read_roster(
         result, directory, known, staged=snapshot[1] if snapshot else None)
     if final_species != species or final_scans != scans:
         raise ValueError("The prepared Field Guide did not preserve all species and scans.")
-    changes = Changes(updated, len(missing), len(species), capacity, *sizes)
+    changes = Changes(updated, len(missing), removed, removed_scans, len(species), capacity, *sizes)
     return bytes(result), changes, snapshot

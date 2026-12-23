@@ -278,6 +278,16 @@ def open_field_guide_unlock(parent, digimon_ids, *, inventory_warnings=(), store
                    f"{mode} after edit: {changes.used:,} of {changes.capacity:,} records "
                    f"({changes.capacity - changes.used:,} free)")
         details = list(map(str, inventory_warnings))
+        if installed_ids is None:
+            message += "\nCleanup skipped because the installed roster could not be verified."
+        else:
+            message += (f"\nRemove empty entries for missing mods: {len(changes.removed)} species, "
+                        f"{len(changes.removed_scans)} scans")
+            for kind, removed in (("Species", changes.removed), ("Scans", changes.removed_scans)):
+                if removed:
+                    details.append(f"{kind} to remove: " + ", ".join(map(str, removed)))
+            if changes.removed or changes.removed_scans:
+                message += "\nOnly blank or registration-only entries without scan progress will be removed."
         if changes.extra_species or changes.extra_scans:
             message += (f"\n\nRoster Fix companion: {changes.extra_species} species, "
                         f"{changes.extra_scans} scans. Keep Roster Fix enabled and back up "
@@ -299,7 +309,9 @@ def open_field_guide_unlock(parent, digimon_ids, *, inventory_warnings=(), store
                 raise ValueError("Your Reloaded II profile or catalogue changed. Open the Field Guide again.")
             backup = apply_unlock(plan)
             if backup is not None:
-                QMessageBox.information(parent, title, f"Registered {plan.updated + plan.added} species.\n\n"
+                QMessageBox.information(parent, title, f"Registered {plan.updated + plan.added} species. "
+                                        f"Removed {len(changes.removed)} empty species records "
+                                        f"and {len(changes.removed_scans)} empty scans.\n\n"
                                         f"Original save backup:\n{backup}\n\n"
                                         f"To restore, close the game and copy this backup over {plan.path.name}.")
     except (ValueError, OSError) as exc:

@@ -106,3 +106,42 @@ class ExtendedGuideTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "damaged"):
             guide.apply_unlock(later)
         self.assertEqual(self.slot.read_bytes(), updated)
+
+    def test_removed_entries_with_progress_and_disabled_or_hidden_species_survive(self):
+        active, disabled = self.root / "Active", self.root / "Disabled"
+        inv = Inventory(self.root, mods={active: ("A", ""), disabled: ("B", "")})
+        inv.add(Entry("Base", digimon_id=1, slot=2))
+        inv.add(Entry("Active", mod=active, digimon_id=20, slot=1784))
+        inv.add(Entry("Active", mod=active, digimon_id=21, slot=-1))
+        inv.add(Entry("Disabled", mod=disabled, digimon_id=22, slot=1800))
+        profile = RosterProfile(("a",))
+        ids, installed = guide.catalogue(inv, profile)
+        self.assertEqual(ids, {1, 20})
+        self.assertEqual(installed, {1, 20, 21, 22})
+        for n, identifier in enumerate([21, 22, 23, 24, 25], 1):
+            self.record(n, identifier, 4 if identifier != 23 else 0)
+        self.record(6, 26, 4, aux=5)
+        self.record(7, 27, 1)
+        self.scan(1, 23, 0)
+        self.scan(2, 25, 30)
+        plain, changes, _ = records.register(self.plain, ids, self.store, installed)
+        self.assertEqual(changes.removed, (23, 24))
+        self.assertEqual(changes.removed_scans, (23,))
+        species, scans, _, _ = records.read_roster(plain, self.store)
+        self.assertEqual(set(species), {1, 20, 21, 22, 25, 26, 27})
+        self.assertEqual(species[26], (4, 0, 5, 0))
+        self.assertEqual(scans, {1: 137, 25: 30})
+        self.assertEqual(guide.catalogue(inv, RosterProfile()), ({1, 20, 22}, None))
+        inv.warnings.append("Unreadable mod")
+        self.assertIsNone(guide.catalogue(inv, profile)[1])
+        self.assertFalse(records.register(self.plain, ids, self.store)[1].removed)
+
+    def test_cleanup_can_return_to_native_without_destroying_older_saves(self):
+        full, _, (token, raw) = records.register(self.plain, range(1, 1081), self.store)
+        roster_store.publish(self.store, token, raw)
+        native, changes, snapshot = records.register(full, [1], self.store, {1, 1050})
+        self.assertIsNone(snapshot)
+        self.assertTrue(changes.changed)
+        self.assertEqual((changes.updated, changes.added, len(changes.removed)), (0, 0, 1078))
+        self.assertEqual(set(records.read_roster(native, None)[0]), {1, 1050})
+        self.assertEqual(len(records.read_roster(full, self.store)[0]), 1080)
