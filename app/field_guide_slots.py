@@ -12,6 +12,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QLockFile
 
+from roster_profile import is_redirected, iter_mod_folders
+
 
 CUSTOM_MIN, CUSTOM_MAX = 500, 999
 _STATUS_FOLDER = re.compile(r"digimon_status(?:_dlc\d+)?\.mbe", re.I)
@@ -91,10 +93,6 @@ def _read_names(files, names, warnings):
             warnings.append(f"{path}: {exc}")
 
 
-def _redirected(path):
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
-
-
 def _within(root, path):
     """Never edit a status table through a redirected mod or archive folder."""
     try:
@@ -104,7 +102,7 @@ def _within(root, path):
     current = root
     for part in parts:
         current /= part
-        if _redirected(current):
+        if is_redirected(current):
             return False
     return path.resolve().is_relative_to(root.resolve())
 
@@ -196,32 +194,28 @@ def _mod_tables(inventory, mod, source, stock_names):
                 inventory.add(Entry(source, mod, payload, table, note="Redirected status table"))
 
 
-def scan_inventory(mods_root, loader=None):
+def scan_inventory(mods_root, loader=None, *, include_stock=True):
     root = Path(mods_root).resolve()
     if not root.is_dir():
         raise ValueError(f"Reloaded II Mods folder does not exist: {root}")
     result = Inventory(root)
-    stock_names = _stock(result, loader)
-    for mod in sorted(root.iterdir(), key=lambda p: p.name.casefold()):
-        if not mod.is_dir():
-            continue
+    stock_names = _stock(result, loader) if include_stock else {}
+    for mod in iter_mod_folders(root):
         config = mod / "ModConfig.json"
-        if not (config.is_file() or (mod / "dsts-loader").is_dir() or (mod / "dts-loader").is_dir()):
-            continue
         result.mods[mod] = ("", "")
         source = mod.name
         previous = len(result.entries)
         try:
-            if config.is_file():
-                try:
-                    settings = json.loads(config.read_text("utf-8-sig"))
-                    source = str(settings.get("ModName") or mod.name)
-                    result.mods[mod] = (str(settings.get("ModId") or ""), str(settings.get("ModVersion") or ""))
-                except (OSError, ValueError, AttributeError) as exc:
-                    result.warnings.append(f"{config}: {exc}")
-            if _redirected(mod):
+            if is_redirected(mod) or is_redirected(config):
                 result.add(Entry(source, mod, note="Redirected mod folder"))
             else:
+                if config.is_file():
+                    try:
+                        settings = json.loads(config.read_text("utf-8-sig"))
+                        source = str(settings.get("ModName") or mod.name)
+                        result.mods[mod] = (str(settings.get("ModId") or ""), str(settings.get("ModVersion") or ""))
+                    except (OSError, ValueError, AttributeError) as exc:
+                        result.warnings.append(f"{config}: {exc}")
                 _mod_tables(result, mod, source, stock_names)
         except OSError as exc:
             result.warnings.append(f"{mod}: {exc}")

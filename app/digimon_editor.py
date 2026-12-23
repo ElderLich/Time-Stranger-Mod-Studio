@@ -25,6 +25,8 @@ from PyQt6.QtGui import QFont, QPixmap, QIcon, QPalette, QColor, QPainter, QLine
 from Data_Loader import MBELoader, DigimonData, DLCExporter, PIXIE_COLUMN, TRAIT_COLUMNS, read_trait_flags
 from CSV_Exporter import CSVExporter, repack_mbe_files, repack_dlc_mbe_files
 from profile_text import format_profile_text_for_game, profile_line_stats
+from field_guide_slots import scan_inventory
+from roster_profile import EXPANDED_GUIDE_MAX
 from studio_paths import studio_root, table_root
 from skill_records import MAX_SKILL_ID, SkillCatalog, commit_skill_records, skill_record_transaction, save_skill_name_override
 from skill_author_dialog import create_skill_dialog
@@ -1317,7 +1319,7 @@ def collect_field_guide_usage(
     exclude_chr_ids: Optional[Iterable[str]] = None,
     exclude_digimon_ids: Optional[Iterable[int]] = None,
 ) -> Dict[int, List[str]]:
-    """Collect occupied custom field guide IDs from base, DLC, and imported data."""
+    """Track all claimed numbers, including those above the active display limit."""
     usage: Dict[int, List[str]] = {}
     if not loader:
         return usage
@@ -1335,7 +1337,7 @@ def collect_field_guide_usage(
             field_guide_id = _parse_optional_int(row[FIELD_GUIDE_ID_COLUMN])
             if field_guide_id is None:
                 continue
-            if not FIELD_GUIDE_CUSTOM_MIN <= field_guide_id <= FIELD_GUIDE_CUSTOM_MAX:
+            if not FIELD_GUIDE_CUSTOM_MIN <= field_guide_id <= EXPANDED_GUIDE_MAX:
                 continue
 
             chr_id = _clean_status_cell(row[FIELD_GUIDE_CHR_ID_COLUMN]) if len(row) > FIELD_GUIDE_CHR_ID_COLUMN else ""
@@ -1361,19 +1363,15 @@ def collect_field_guide_usage(
 
     try:
         mods_root = get_default_mod_loader_path()
-        if mods_root.exists():
-            for status_file in mods_root.rglob("*.ap.csv"):
-                if status_file.parent.name != "digimon_status.mbe":
+        if mods_root.is_dir():
+            installed = scan_inventory(mods_root, include_stock=False)
+            for entry in installed.entries:
+                if entry.slot is None or not FIELD_GUIDE_CUSTOM_MIN <= entry.slot <= EXPANDED_GUIDE_MAX:
                     continue
-                if not status_file.name.endswith("digimon_status_data.ap.csv"):
+                if entry.chr_id.casefold() in excluded_chr_ids or str(entry.digimon_id) in excluded_digimon_ids:
                     continue
-
-                try:
-                    mod_name = status_file.relative_to(mods_root).parts[0]
-                except ValueError:
-                    mod_name = status_file.parent.name
-
-                add_rows(loader.load_csv(status_file), f"Mod {mod_name}")
+                label = f"Mod {entry.source}: {entry.chr_id or 'unknown chr'} (Digimon ID {entry.digimon_id})"
+                usage.setdefault(entry.slot, []).append(label)
     except Exception as exc:
         print(f"Could not scan mod-loader field guide IDs: {exc}")
 
@@ -1383,7 +1381,7 @@ def collect_field_guide_usage(
         digimon_id = str(getattr(digimon, "id", "")).strip()
         if chr_id.strip().casefold() in excluded_chr_ids or digimon_id in excluded_digimon_ids:
             continue
-        if FIELD_GUIDE_CUSTOM_MIN <= field_guide_id <= FIELD_GUIDE_CUSTOM_MAX:
+        if FIELD_GUIDE_CUSTOM_MIN <= field_guide_id <= EXPANDED_GUIDE_MAX:
             usage.setdefault(field_guide_id, []).append(
                 f"Imported: {getattr(digimon, 'name', 'Unknown')} ({chr_id})"
             )
@@ -5165,7 +5163,7 @@ class DigimonEditor(QMainWindow, StudioEvolutionPaths):
         dialog.exec()
         for change in dialog.changes:
             self._sync_edited_field_guide_slot(change)
-        if any(change.mod.parent == get_default_mod_loader_path().resolve() for change in dialog.changes):
+        if any(change.mod.is_relative_to(get_default_mod_loader_path().resolve()) for change in dialog.changes):
             notice = self._clear_mvgl_fileloader_cache()
             if notice:
                 QMessageBox.information(self, "Field Guide slots", notice)

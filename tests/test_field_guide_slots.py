@@ -28,6 +28,9 @@ class FixtureLoader:
     def _resolve_prefixed_file(self, path):
         return path
 
+    def load_csv(self, path):
+        return list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
+
     def iter_dlc_csv_files(self, kind, folder, sheet):
         return self.dlc if kind == "data" else []
 
@@ -117,6 +120,35 @@ class SlotTests(unittest.TestCase):
         self.assertEqual(self.second.read_bytes(), other)
         self.assertEqual(self.inventory().ids[56][0].slot, 570)
         self.assertEqual(list(self.first.parent.glob(".guide-*")), [])
+
+    def test_grouped_mod_is_editable_and_nested_backup_cannot_claim_a_number(self):
+        import digimon_editor as gui
+
+        (self.root / "Packs").mkdir()
+        nested = self.mod("Packs/Three")
+        self.status(nested, [(71, 1784)])
+        self.status(self.mod("One/Backup"), [(99, 1785)])
+        self.status(self.root / "Packs/Old/dsts-loader/patch/data/digimon_status.mbe/000_digimon_status_data.ap.csv",
+                    [(88, 1786)])
+        inv = self.inventory()
+        self.assertEqual(inv.mods[self.root / "Packs/Three"], ("mod.Packs/Three", "1.2"))
+        self.assertEqual(set(inv.slots), {17, 511, 516, 1784})
+        with patch.object(gui, "get_default_mod_loader_path", return_value=self.root):
+            usage = gui.collect_field_guide_usage(self.loader)
+            self.assertEqual(set(usage), {511, 516, 1784})
+            usage = gui.collect_field_guide_usage(self.loader, exclude_digimon_ids=(71,))
+            self.assertNotIn(1784, usage)
+        change_slot(self.root, self.loader, inv.ids[71][0], 801)
+        self.assertEqual(self.selected(71).slot, 801)
+
+    def test_redirected_category_is_not_traversed(self):
+        group = self.root / "Packs"
+        group.mkdir()
+        self.status(self.mod("Packs/Three"), [(71, 1784)])
+        with patch.object(Path, "is_symlink", lambda path: path == group):
+            inv = self.inventory()
+        self.assertNotIn(1784, inv.slots)
+        self.assertTrue(any("Redirected mod folder" in message for message in inv.warnings))
 
     def test_stale_row_occupied_destination_and_write_failure(self):
         selected = self.selected()
