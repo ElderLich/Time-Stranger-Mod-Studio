@@ -5115,18 +5115,14 @@ class DigimonEditor(QMainWindow, StudioEvolutionPaths):
         self.profile_text_stats_label.setText(profile_line_stats(text))
 
     def show_field_guide_unlock(self):
-        from field_guide_slots import scan_inventory
-        from field_guide_unlock import open_field_guide_unlock
+        from field_guide_unlock import open_inventory_unlock
 
         try:
             inventory = scan_inventory(get_default_mod_loader_path(), self.loader)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Field Guide", str(exc))
             return
-        digimon_ids = {row.digimon_id for row in inventory.entries
-                       if row.digimon_id is not None and row.digimon_id > 0
-                       and row.slot is not None and row.slot >= 0}
-        open_field_guide_unlock(self, digimon_ids, inventory_warnings=inventory.warnings)
+        open_inventory_unlock(self, inventory)
 
     def _loaded_mod_payload(self):
         source = getattr(self.current_digimon, "imported_dsts_loader_root", "")

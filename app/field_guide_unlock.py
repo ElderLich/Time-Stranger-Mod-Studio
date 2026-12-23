@@ -1,9 +1,8 @@
-"""Unlock the native Digipedia list in a version 5 PC save slot."""
+"""Register Digipedia entries in native and Roster Fix version 5 PC saves."""
 import ctypes
 import hashlib
 import os
 import re
-import struct
 import tempfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,18 +11,16 @@ from pathlib import Path
 from PyQt6.QtCore import QLockFile, Qt
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+import roster_store
+from roster_profile import read_roster_profile
+from roster_records import (
+    AUX_OFFSET, CAPACITY, GUIDE_OFFSET, HEADER_SIZE, RECORD_SIZE, REGISTERED,
+    SCAN_OFFSET, Changes, register,
+)
 
-HEADER_SIZE = 0x400
+
 PAYLOAD_SIZE = 0x2F4240
 SAVE_SIZE = HEADER_SIZE + PAYLOAD_SIZE
-# The PC serializer at 0x140D27325 and loader at 0x140D2A149 transfer
-# 1,000 keyed 16-byte records plus one auxiliary 16-bit word per record.
-GUIDE_OFFSET = HEADER_SIZE + 0x5CEA8
-AUX_OFFSET = HEADER_SIZE + 0x2F2240
-CAPACITY = 1000
-RECORD_SIZE = 16
-# UIDigipedia at 0x140813655 includes a species when bit 2 of field +4 is set.
-REGISTERED = 0x04
 _HEADER = re.compile(rb"5,\s*3097152,\s*176,")
 
 
@@ -73,64 +70,44 @@ def _aes(data, *, encrypt):
 class UnlockPlan:
     path: Path
     digest: bytes
-    ids: tuple
-    existing: int
-    updated: int
-    added: int
+    ids: tuple[int, ...]
+    installed_ids: frozenset[int] | None
+    store_dir: Path | None
+    changes: Changes
+
+    @property
+    def existing(self):
+        return len(self.ids) - self.updated - self.added
+
+    @property
+    def updated(self):
+        return self.changes.updated
+
+    @property
+    def added(self):
+        return self.changes.added
 
 
-def _prepare(ciphertext, ids):
+def _prepare(ciphertext, ids, store_dir, installed_ids):
     if len(ciphertext) != SAVE_SIZE:
         raise ValueError("Select a Time Stranger PC savedata slot (3,098,176 bytes).")
-    plain = bytearray(_aes(ciphertext, encrypt=False))
+    plain = _aes(ciphertext, encrypt=False)
     if not _HEADER.match(plain) or 0 not in plain[:HEADER_SIZE]:
         raise ValueError("The selected file does not have a supported version 5 PC save header.")
-    if not ids or any(type(i) is not int or not 0 < i <= 0x7fffffff for i in ids):
-        raise ValueError("A catalogue of positive Digimon status IDs is required.")
-
-    records, free = {}, []
-    for index in range(CAPACITY):
-        start = GUIDE_OFFSET + index * RECORD_SIZE
-        identifier, = struct.unpack_from("<i", plain, start)
-        if identifier == 0:
-            aux = AUX_OFFSET + index * 2
-            if any(plain[start:start + RECORD_SIZE]) or any(plain[aux:aux + 2]):
-                raise ValueError("An empty Field Guide record contains unexpected data.")
-            free.append(start)
-        elif identifier < 0 or identifier in records:
-            raise ValueError("The save contains an invalid or repeated Field Guide species ID.")
-        else:
-            records[identifier] = start
-    if not records:
-        raise ValueError("The save contains no native Field Guide species records.")
-
-    missing = sorted(set(ids).difference(records))
-    if len(missing) > len(free):
-        raise ValueError(f"The catalogue needs {len(missing)} more species records. "
-                         f"This save has {len(free)} free records out of {CAPACITY}.")
-    updated = 0
-    for identifier in ids:
-        if identifier in records:
-            offset = records[identifier] + 4
-            if not plain[offset] & REGISTERED:
-                plain[offset] |= REGISTERED
-                updated += 1
-    # The native loader consumes every record by status ID. Fill previously empty
-    # positions so existing records retain their parallel auxiliary words.
-    for identifier, start in zip(missing, free):
-        struct.pack_into("<iB", plain, start, identifier, REGISTERED)
-    return bytes(plain), updated, len(missing)
+    return register(plain, ids, store_dir, installed_ids)
 
 
-def preview_unlock(path, digimon_ids):
+def preview_unlock(path, digimon_ids, *, store_dir=None, installed_ids=None):
+    """Preview without writing a companion or backup, even for an extended save."""
     path = Path(path).resolve(strict=True)
     if path.stat().st_size != SAVE_SIZE:
         raise ValueError("Select a Time Stranger PC savedata slot (3,098,176 bytes).")
     raw = path.read_bytes()
     ids = tuple(sorted(set(digimon_ids)))
-    _, updated, added = _prepare(raw, ids)
-    return UnlockPlan(path, hashlib.sha256(raw).digest(), ids,
-                      len(ids) - updated - added, updated, added)
+    installed = None if installed_ids is None else frozenset(installed_ids)
+    directory = Path(store_dir).resolve() if store_dir is not None else None
+    _, changes, _ = _prepare(raw, ids, directory, installed)
+    return UnlockPlan(path, hashlib.sha256(raw).digest(), ids, installed, directory, changes)
 
 
 def apply_unlock(plan):
@@ -144,8 +121,10 @@ def apply_unlock(plan):
         original = path.read_bytes()
         if hashlib.sha256(original).digest() != plan.digest:
             raise ValueError("This save changed after the preview. Select it again.")
-        plain, updated, added = _prepare(original, plan.ids)
-        if not (updated or added):
+        plain, changes, snapshot = _prepare(original, plan.ids, plan.store_dir, plan.installed_ids)
+        if changes != plan.changes:
+            raise ValueError("This roster changed after the preview. Select it again.")
+        if not changes.changed:
             return None
         result = _aes(plain, encrypt=True)
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".",
@@ -165,6 +144,8 @@ def apply_unlock(plan):
             os.fsync(file.fileno())
         if backup.read_bytes() != original:
             raise OSError(f"Could not verify the backup at {backup}.")
+        if snapshot:
+            roster_store.publish(plan.store_dir, *snapshot)
         if path.read_bytes() != original:
             raise ValueError("This save changed during the edit. Select it again.")
         os.replace(temporary, path)
@@ -235,7 +216,45 @@ def find_steam_save_directory():
     return fallback
 
 
-def open_field_guide_unlock(parent, digimon_ids, *, inventory_warnings=()):
+def catalogue(inventory, profile):
+    """Select enabled guide entries but protect all installed IDs during cleanup."""
+    enabled = None if profile.enabled_ids is None else {i.casefold() for i in profile.enabled_ids}
+    installed, ids = set(), set()
+    for row in inventory.entries:
+        if row.digimon_id is None or row.digimon_id <= 0:
+            continue
+        installed.add(row.digimon_id)
+        if row.slot is None or row.slot < 0:
+            continue
+        if row.mod is None or enabled is None or inventory.mods[row.mod][0].casefold() in enabled:
+            ids.add(row.digimon_id)
+    has_stock = any(row.mod is None and row.digimon_id for row in inventory.entries)
+    complete = enabled is not None and has_stock and not inventory.warnings
+    return ids, installed if complete else None
+
+
+def open_inventory_unlock(parent, inventory):
+    profile = read_roster_profile(inventory.root)
+    ids, installed = catalogue(inventory, profile)
+    try:
+        directory = roster_store.default_store_dir() if profile.roster_enabled else None
+    except OSError as exc:
+        QMessageBox.warning(parent, "Field Guide", str(exc))
+        return
+    def still_current():
+        from field_guide_slots import scan_inventory
+        if profile != read_roster_profile(inventory.root):
+            return False
+        return catalogue(scan_inventory(inventory.root, parent.loader), profile) == (ids, installed)
+
+    open_field_guide_unlock(
+        parent, ids, store_dir=directory, installed_ids=installed,
+        inventory_warnings=(*inventory.warnings, *profile.warnings),
+        profile_check=still_current)
+
+
+def open_field_guide_unlock(parent, digimon_ids, *, inventory_warnings=(), store_dir=None,
+                            installed_ids=None, profile_check=None):
     directory = find_steam_save_directory()
     chosen, _ = QFileDialog.getOpenFileName(
         parent, "Choose a save slot (autosave is 0000.bin or savedata00.dat)",
@@ -244,29 +263,40 @@ def open_field_guide_unlock(parent, digimon_ids, *, inventory_warnings=()):
     if not chosen:
         return
     try:
-        plan = preview_unlock(chosen, digimon_ids)
+        plan = preview_unlock(chosen, digimon_ids, store_dir=store_dir, installed_ids=installed_ids)
+        changes = plan.changes
         title = "Unlock Field Guide"
         box = QMessageBox(parent)
         box.setWindowTitle(title)
         box.setTextFormat(Qt.TextFormat.PlainText)
         label = "Autosave" if plan.path.name.casefold() in {"0000.bin", "savedata00.dat"} else "Save slot"
         box.setText(f"{label} · {plan.path.name} · {len(plan.ids)} catalogued species")
+        mode = "Roster Fix" if plan.store_dir else "Native"
         message = (f"Already registered: {plan.existing}\n"
                    f"Register existing records: {plan.updated}\n"
-                   f"Add records for newly catalogued species: {plan.added}")
+                   f"Add species: {plan.added}\n"
+                   f"{mode} after edit: {changes.used:,} of {changes.capacity:,} records "
+                   f"({changes.capacity - changes.used:,} free)")
+        details = list(map(str, inventory_warnings))
+        if changes.extra_species or changes.extra_scans:
+            message += (f"\n\nRoster Fix companion: {changes.extra_species} species, "
+                        f"{changes.extra_scans} scans. Keep Roster Fix enabled and back up "
+                        f"this folder with the save:\n{plan.store_dir}")
         if inventory_warnings:
-            message += "\n\nSome catalogue sources could not be read. See details."
-            box.setDetailedText("\n".join(map(str, inventory_warnings)))
-        if plan.updated or plan.added:
-            message += ("\n\nClose Time Stranger before applying. Time Stranger Mod Studio will "
-                        "back up this slot and register the species in its Field Guide. "
-                        "A modded species appears when the game loads its mod.")
+            message += "\n\nCatalogue or profile warnings are available under Details."
+        if details:
+            box.setDetailedText("\n".join(details))
+        if changes.changed:
+            message += ("\n\nClose Time Stranger before applying. Mod Studio will back up this "
+                        "slot before changing the Field Guide.")
             box.setStandardButtons(QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(QMessageBox.StandardButton.Cancel)
         else:
             box.setStandardButtons(QMessageBox.StandardButton.Ok)
         box.setInformativeText(message)
         if box.exec() == QMessageBox.StandardButton.Apply:
+            if profile_check and not profile_check():
+                raise ValueError("Your Reloaded II profile or catalogue changed. Open the Field Guide again.")
             backup = apply_unlock(plan)
             if backup is not None:
                 QMessageBox.information(parent, title, f"Registered {plan.updated + plan.added} species.\n\n"

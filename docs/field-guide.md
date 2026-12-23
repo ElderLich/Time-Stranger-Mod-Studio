@@ -24,10 +24,26 @@ To make species visible without evolving them, close the game and choose
 `gamedata\savedata` folder in your Steam library. Open your account folder
 and choose **0000.bin** for the autosave. The Steam userdata copy is named
 `savedata00.dat`. The **Autosave only** filter shows these two filenames.
-Review the counts for the base game, DLC and installed
-mod catalogue. **Apply** creates a dated, byte-verified backup beside the
-selected slot before registering species. To restore, close the game and copy
-the backup over the original slot filename. Run the unlocker again after
-installing another species mod.
+Choose **0001.bin** or **savedata01.dat** for manual slot 1. Each operation
+updates only the selected file. Repeat it for each save you want to unlock.
+
+The preview includes the base game, DLC and enabled mods with guide numbers.
+If the Reloaded II profile cannot be read, the editor falls back to installed
+mods and the native limit of 1,000 records. **Apply** creates a dated, verified
+backup beside the selected slot. To restore, close the game and copy the
+backup over the original filename.
+
+## Expanded saves
+
+With Time Stranger Roster Fix enabled, the preview shows capacity for up to
+9,999 saved species. When the slot needs a companion file, Studio writes and
+verifies the file and its backup before replacing the slot. The last native
+record links that slot to its companion. If both copies are missing or
+damaged, Studio stops before editing the save.
+
+**Keep Roster Fix enabled when loading an expanded save.** Back up
+`%LOCALAPPDATA%\DSTS\RosterFix` along with your saves and copy it when moving
+to another PC. Steam Cloud may only carry the save itself. Keep older
+companion files so previous saves and their backups stay readable.
 
 [Back to the Mod Studio guide index](../README.md#guides)
