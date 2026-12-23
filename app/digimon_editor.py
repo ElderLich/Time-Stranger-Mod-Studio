@@ -13404,7 +13404,9 @@ class DigimonEditor(QMainWindow, StudioEvolutionPaths):
             lowered_parts = [part.lower() for part in path.parts]
             if any(loader_name in lowered_parts for loader_name in DSTS_LOADER_DIR_NAMES):
                 return True
-            if path.name.lower() in {"addcont_01", "addcont_01_text01", "addcont_02", "addcont_02_text01", "addcont_03", "addcont_03_text01", "addcont_17", "addcont_17_text01", "data", "text"}:
+            dlc_folders = {f"addcont_{dlc_id}{suffix}" for dlc_id in self.loader.get_dlc_ids()
+                           for suffix in ("", "_text01")}
+            if path.name.lower() in dlc_folders | {"data", "text"}:
                 parent_parts = [part.lower() for part in path.parent.parts]
                 if any(loader_name in parent_parts for loader_name in DSTS_LOADER_DIR_NAMES):
                     return True

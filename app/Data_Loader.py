@@ -177,7 +177,7 @@ class DigimonData:
 
 class MBELoader:
     """Loads and parses .mbe directories containing CSV files"""
-    DSTS_DLC_IDS = ("01", "02", "03", "17")
+    DSTS_DLC_IDS = ("01", "02", "03", "06", "17")
     MODE_CHANGE_HEADER = [
         "int32 0", "int32 1", "empty 2", "empty 3", "int32 4", "int32 5",
         "int32 6", "empty 7", "int32 8", "empty 9", "int32 10", "empty 11",

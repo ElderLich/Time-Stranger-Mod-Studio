@@ -15,6 +15,7 @@ RUNNING_TK_CHILD = __name__ == "__main__" and TK_CHILD_FLAG in sys.argv
 if RUNNING_TK_CHILD:
     sys.argv.remove(TK_CHILD_FLAG)
 
+from Data_Loader import MBELoader
 from mvgl_tools_gui import MVGLToolsGUI
 
 
@@ -69,12 +70,14 @@ class SwitchGUIPlanningTests(unittest.TestCase):
         target.write_bytes(b"EXPA")
         return target
 
-    def test_windows_editor_filter_keeps_existing_dlc_scope(self):
+    def test_windows_editor_filter_matches_loader_dlc_scope(self):
         gui = planner("dsts")
+        self.assertEqual(gui.DSTS_EDITOR_DLC_IDS, MBELoader.DSTS_DLC_IDS)
         for name in ("app_0.dx11", "patch.dx11", "app_text01.dx11", "patch_text01.dx11",
-                     "addcont_01.dx11", "addcont_03_text01.dx11", "addcont_17.dx11"):
+                     "addcont_01.dx11", "addcont_03_text01.dx11", "addcont_06.dx11",
+                     "addcont_06_text01.dx11", "addcont_17.dx11"):
             self.assertTrue(gui.should_include_dsts_archive(name), name)
-        for name in ("addcont_12.dx11", "app_text00.dx11", "addcont_17_text02.dx11",
+        for name in ("addcont_12.dx11", "app_text00.dx11", "addcont_06_text00.dx11", "addcont_17_text02.dx11",
                      "app_0.nx64", "addcont_17.ounce64", "addcont_17_dev.dx11"):
             self.assertFalse(gui.should_include_dsts_archive(name), name)
 

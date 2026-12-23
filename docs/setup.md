@@ -18,7 +18,7 @@ For archives, double-click **MVGL Tools.cmd**. For Lua scripts, double-click
 ## Configure game data
 
 The main editor reads extracted base tables from `data/Base/data` and
-`data/Base/text`, with optional DLC tables under `data/DLC` (addcont_01–03 and 17 in the bundled table set). Use **Configure Paths** to set your extracted
+`data/Base/text`, with optional DLC tables under `data/DLC` (01, 02, 03, 06 and 17 in the bundled table set). Use **Configure Paths** to set your extracted
 game folder and Reloaded II Mods folder. Machine-specific paths are saved in
 the ignored `Time_Stranger_Mod_Studio_Paths.json` file. Existing installations
 can keep their saved paths when upgrading.

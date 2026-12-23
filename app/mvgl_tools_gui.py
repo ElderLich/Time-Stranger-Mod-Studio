@@ -76,6 +76,10 @@ class ToolTip:
 
 
 class MVGLToolsGUI:
+    DSTS_EDITOR_DLC_IDS = ("01", "02", "03", "06", "17")
+    DSTS_EDITOR_FILTER_LABEL = (
+        f"Time Stranger: extract editor layout (Base + DLC {'/'.join(DSTS_EDITOR_DLC_IDS)} English)"
+    )
     OPERATION_ORDER = (
         "unpack-mvgl",
         "pack-mvgl",
@@ -138,8 +142,8 @@ class MVGLToolsGUI:
         ),
         "unpack-mbe-dir": (
             "Converts all .mbe table files found under the source folder into editable CSV folders. "
-            "For Time Stranger, the default filter extracts editor-ready base data plus addcont_01, "
-            "addcont_02, addcont_03, addcont_17, and English text01 only."
+            "For Time Stranger on Windows, the default filter extracts editor-ready base data, "
+            f"DLC {', '.join(DSTS_EDITOR_DLC_IDS)}, and English text01 only."
         ),
         "pack-mbe-dir": (
             "Rebuilds many .mbe table files from extracted CSV folders while preserving folder structure."
@@ -192,7 +196,6 @@ class MVGLToolsGUI:
         r"^(app|patch|nx_patch_\d+)_text(\d{2})\.(dx11|nx64|ounce64)(?:\.cpk)?$", re.IGNORECASE
     )
     DSTS_ENGLISH_TEXT_CODE = "01"
-    DSTS_EDITOR_DLC_IDS = ("01", "02", "03", "17")
     DSTS_BASE_ARCHIVES = ("app_0.dx11", "patch.dx11")
     SWITCH_OPERATIONS = ("unpack-mvgl", "unpack-mbe", "unpack-mbe-dir", "dump-structures")
 
@@ -338,7 +341,7 @@ class MVGLToolsGUI:
         self.dsts_base_english_only_var = tk.BooleanVar(value=True)
         self.dsts_base_english_only_check = ttk.Checkbutton(
             options_frame,
-            text="Time Stranger: extract editor layout (Base + DLC 01-03/17 English)",
+            text=self.DSTS_EDITOR_FILTER_LABEL,
             variable=self.dsts_base_english_only_var,
             command=self.on_mode_change
         )
@@ -680,7 +683,7 @@ class MVGLToolsGUI:
         ))
         self.dsts_base_english_only_check.config(text=(
             "Switch: Base + patches + all DLC, English; separate nx64/ounce64 tables"
-            if self.is_switch() else "Time Stranger: extract editor layout (Base + DLC 01-03/17 English)"
+            if self.is_switch() else self.DSTS_EDITOR_FILTER_LABEL
         ))
         dsts_filter_supported = mode == "unpack-mbe-dir" and self.game_var.get() in ("dsts", "dsts-switch")
         if dsts_filter_supported:
@@ -990,7 +993,10 @@ class MVGLToolsGUI:
             if self.is_switch():
                 self.log_output("Filter: separate nx64/ounce64 tables, base + numbered patches + all DLC + English text01.\n")
             else:
-                self.log_output("Filter: editor layout, base app/patch + addcont_01/02/03/17 + English text01 only.\n")
+                self.log_output(
+                    f"Filter: editor layout, base app/patch + addcont_{'/'.join(self.DSTS_EDITOR_DLC_IDS)} "
+                    "+ English text01 only.\n"
+                )
             self.log_output(
                 f"Included: {len(scan['included_archives'])} archive(s), "
                 f"{scan['included_files']} .mbe file(s).\n"
